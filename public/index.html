@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>甲板吊装 · 滑移货台</title>
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div>
+          <h1>甲板吊装</h1>
+          <p class="sub">滑移货台 · 独立图形入口</p>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="界面切换">
+        <button class="tab active" data-view="deck">甲板吊装</button>
+        <button class="tab" data-view="chart">落货区占用图</button>
+        <button class="tab" data-view="ref">独立参照</button>
+        <button class="tab" data-view="crew">船员协作舱</button>
+      </nav>
+      <div class="topstatus">
+        <span class="pill" id="pill-ship">船位 0</span>
+        <span class="pill" id="pill-plat">货台 Q6</span>
+        <span class="pill" id="pill-goal">交付 0/3</span>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="view view-deck active" data-panel="deck">
+        <div class="deck-layout">
+          <aside class="panel panel-left">
+            <h2>操作流程</h2>
+            <ol class="steps" id="step-list">
+              <li class="step" data-step="choose"><span class="step-n">1</span><div><b>选择吊点并指挥装卸</b><small>吊具须与载荷同格，索具组/船员/货位/站位一起预约</small></div></li>
+              <li class="step" data-step="hook"><span class="step-n">2</span><div><b>挂钩</b><small>一件载荷只归一套吊具</small></div></li>
+              <li class="step" data-step="lift"><span class="step-n">3</span><div><b>起吊</b><small>占用索具与落脚区；漂移中同时占两目标区</small></div></li>
+              <li class="step" data-step="place"><span class="step-n">4</span><div><b>悬停 / 落货 / 退回</b><small>半空时目标被占 → 冲突，不落件</small></div></li>
+            </ol>
+            <div class="goalcard" id="goal-card"></div>
+            <div class="movecard">
+              <h3>船体与货台</h3>
+              <div class="row gap">
+                <button class="btn ghost" data-act="ship-left">↖ 左移船</button>
+                <button class="btn ghost" data-act="ship-right">右移船 ↗</button>
+              </div>
+              <div class="row gap">
+                <button class="btn ghost" data-act="plat-left">← 左滑货台</button>
+                <button class="btn ghost" data-act="plat-right">右滑货台 →</button>
+              </div>
+              <div class="row gap">
+                <button class="btn ghost" data-act="advance">停稳 / 推进</button>
+              </div>
+              <div class="cursorline" id="cursor-line">光标格：未指向</div>
+              <div class="row gap">
+                <button class="btn ghost" data-act="seal">临时封格（光标格）</button>
+                <button class="btn ghost" data-act="unseal">解除封格</button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="panel panel-stage">
+            <div class="stagehead">
+              <h2>甲板舞台</h2>
+              <div class="legend" id="legend"></div>
+            </div>
+            <div class="inputbar">
+              <label>本次输入 · 预期落点</label>
+              <div class="chips" id="proj-input"></div>
+              <span class="muted" id="proj-hint">切换预期落点后，下方占用图立刻给出这次的后果</span>
+            </div>
+            <div class="stagewrap"><canvas id="stage" width="1080" height="600" aria-label="甲板舞台：货台、船体与吊点"></canvas></div>
+            <div class="stagefoot" id="stage-foot"></div>
+            <div class="inlinechart">
+              <div class="inlinehead"><b>落货区占用图 · 本次输入的后果</b><span class="muted" id="inline-counts"></span></div>
+              <div id="inline-chart"></div>
+            </div>
+          </div>
+
+          <div class="panel panel-right">
+            <h2>指挥台</h2>
+            <div class="chooser" id="chooser"></div>
+            <div class="actions" id="actions"></div>
+            <div class="outcome" id="outcome" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view view-chart" data-panel="chart">
+        <div class="charthead">
+          <div>
+            <h2>落货区占用图</h2>
+            <p class="muted">独立视图：直接读取当前船位/货台/箱子/封格的合并占用，并给出「这次输入的后果」。</p>
+          </div>
+          <div class="chartctl" id="chart-ctl"></div>
+        </div>
+        <div class="chartgrid" id="chart-grid"></div>
+        <div class="chartlegend" id="chart-legend"></div>
+      </section>
+
+      <section class="view view-ref" data-panel="ref">
+        <div class="charthead">
+          <div>
+            <h2>独立参照</h2>
+            <p class="muted">纯数据快照：不依赖界面状态，逐格列出占用、封格、预约与判定。可用于对账与断言。</p>
+          </div>
+          <div class="chartctl">
+            <button class="btn ghost" id="ref-copy">复制 JSON</button>
+            <button class="btn ghost" id="ref-reload">重算</button>
+          </div>
+        </div>
+        <div class="refbar" id="ref-bar"></div>
+        <div class="assertpanel">
+          <h3>独立断言（基于该局面的占用图）</h3>
+          <div id="ref-assert" class="assertframe"></div>
+        </div>
+        <pre class="reflog" id="ref-json"></pre>
+      </section>
+
+      <section class="view view-crew" data-panel="crew">
+        <div class="crewhead">
+          <div>
+            <h2>船员协作舱</h2>
+            <p class="muted">切回该局面的原始状态后，逐步重做甲板吊装，并逐项比对两次的落货区占用图。</p>
+          </div>
+          <div class="crewctl">
+            <button class="btn primary" id="crew-reset">切回原始状态</button>
+            <button class="btn ghost" id="crew-step">重做一步</button>
+            <button class="btn ghost" id="crew-play">逐步重做到尾</button>
+            <button class="btn ghost" id="crew-play-orig">重做原操作序列</button>
+          </div>
+        </div>
+        <div class="crewbays">
+          <div class="bay bay-a">
+            <h3>本次操作（原始记录）</h3>
+            <ol class="loglist" id="log-live"></ol>
+            <div class="baychart" id="chart-live"></div>
+          </div>
+          <div class="bay bay-b">
+            <h3>重做副本 <span id="replay-progress" class="muted"></span></h3>
+            <ol class="loglist" id="log-replay"></ol>
+            <div class="baychart" id="chart-replay"></div>
+          </div>
+        </div>
+        <div class="diffpanel">
+          <h3>逐项比对 <span id="diff-verdict"></span></h3>
+          <div id="diff-body" class="diffframe"></div>
+        </div>
+        <div class="assertpanel">
+          <h3>独立断言</h3>
+          <div id="assert-body" class="assertframe"></div>
+        </div>
+      </section>
+    </main>
+    <footer class="foot">
+      <span>吊点 → 起重 → 悬停/退回 → 落货；船体跨格时两目标区必须一致空出。</span>
+    </footer>
+  </div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
