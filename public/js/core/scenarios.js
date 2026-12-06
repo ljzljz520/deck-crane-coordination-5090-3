@@ -43,3 +43,20 @@ export const SCENARIOS = {
 
 export const scenarioList = Object.values(SCENARIOS);
 export const defaultScenario = SCENARIOS.slippage;
+
+// 吊装图约束注入场景：把图内的吊点 / 吊耳占用登记进引擎状态，选点时即校验。
+// 第二套的暗中共用吊耳、被占吊耳由此成为真实约束，而不只是图面标注。
+export function scenarioForPlan(plan) {
+  const base = structuredClone(SCENARIOS[plan.baseScenario || 'slippage']);
+  base.id = 'slippage:' + plan.id;
+  base.planId = plan.id;
+  base.lugConstraints = {};
+  for (const line of plan.lines || []) {
+    base.lugConstraints[line.cargoId] = {
+      lugId: line.lugId,
+      occupiedBy: (plan.lugs.find(l => l.id === line.lugId) || {}).occupiedBy || null,
+      sharedWith: (plan.lines || []).filter(l => l.lugId === line.lugId && l.cargoId !== line.cargoId).map(l => l.cargoId),
+    };
+  }
+  return base;
+}

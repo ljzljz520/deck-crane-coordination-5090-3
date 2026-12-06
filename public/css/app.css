@@ -219,3 +219,18 @@ button { font-family: inherit; }
 .projchip.on { background: #4a3c17; border-color: #a07f2c; color: var(--gold); box-shadow: 0 0 0 1px #a07f2c inset; }
 .projchip:hover { border-color: #5a7290; }
 .inputbar .muted { font-size: 11px; }
+
+/* —— 吊装图 · 演练校验 —— */
+.rigbays { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.planframe { display: grid; gap: 6px; }
+.planrow { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #101a27; border: 1px solid #223146; font-size: 12px; }
+.planrow.bad { border-color: #6d3030; background: #241418; }
+.planrow .prname { flex: none; min-width: 42px; font-weight: 600; color: #cfe0f6; }
+.planrow .prflow { flex: 1; color: #9fb6cc; }
+.planrow .prstate { flex: none; font-size: 11px; color: var(--muted); }
+.planrow.bad .prstate { color: #ff9a9a; }
+.planwarn { margin-top: 10px; font-size: 12px; padding: 7px 10px; border-radius: 8px; }
+.planwarn.ok { background: #10261d; border: 1px solid #216b4c; color: #7fe0b0; }
+.planwarn.bad { background: #2a1618; border: 1px solid #7a3434; color: #ffc4c4; }
+.fieldsel { width: 100%; background: #101a28; color: var(--ink); border: 1px solid #2c3d54; border-radius: 8px; padding: 8px; font-size: 12.5px; }
+@media (max-width: 1180px) { .rigbays { grid-template-columns: 1fr; } }

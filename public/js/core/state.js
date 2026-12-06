@@ -19,6 +19,7 @@ export function createState(spec) {
     name: spec.name,
     blurb: spec.blurb,
     spec,
+    lugConstraints: spec.lugConstraints ? structuredClone(spec.lugConstraints) : {},
     tick: 0,
     ship: { offset: spec.ship.offset | 0, transit: null },
     platform: { index: spec.platform.index | 0, transit: null, cargoId: spec.platform.cargoId || null },

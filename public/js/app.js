@@ -1,8 +1,12 @@
 // 甲板吊装主控：把引擎状态接到舞台、占用图、独立参照与船员协作舱。
 import { createState, snapshot, SCORE } from './core/state.js';
-import { defaultScenario } from './core/scenarios.js';
+import { defaultScenario, SCENARIOS, scenarioForPlan } from './core/scenarios.js';
 import * as E from './core/engine.js';
 import { occupancyChart, chartEntries, invariants, verdictText, slotLabel, evaluateLanding } from './core/occlusion.js';
+import { RIGGING_PLANS, riggingPlanList, planWithoutLiftPoint, cellText, CARGO_SAMPLES } from './core/riggingPlans.js';
+import { drillValidator, planOrchestration, planConflicts } from './core/drill.js';
+import { deckContractReport, originalMaterial, traceDiffToInputs } from './core/contract.js';
+import { handoverReport } from './core/handover.js';
 import { renderStage, cellAt } from './ui/stage.js';
 import { renderChart, miniChartHtml, chartLegendHtml, consequenceLine } from './ui/chart.js';
 
@@ -17,6 +21,8 @@ const app = {
   ui: { view: 'deck', selectedCargoId: null, pick: { cargoId: 'c3', rigId: 'r3', station: 2 }, hoverTarget: null },
   replay: { k: 0, steps: [] },
   lastDiff: null,
+  planId: 'independent',
+  plan: RIGGING_PLANS.independent,
 };
 
 window.__deckLift = app; // 测试探针
@@ -30,6 +36,7 @@ function boot() {
   bindChart();
   bindRef();
   bindCrew();
+  bindRig();
   renderAll();
 }
 
@@ -43,11 +50,45 @@ function switchView(v) {
   if (v === 'chart') renderChartView();
   if (v === 'ref') renderRef();
   if (v === 'crew') renderCrew();
+  if (v === 'rig') renderRig();
 }
 
-// —— 甲板视图 ——
+function selectPlan(id) {
+  app.planId = id;
+  app.plan = RIGGING_PLANS[id] || RIGGING_PLANS.independent;
+  // 把吊装图接回甲板操作入口：重建引擎状态并注入该图的吊耳约束。
+  app.s = createState(scenarioForPlan(app.plan));
+  app.initial = snapshot(app.s);
+  app.replay.steps = [];
+  app.replay.k = 0;
+  app.ui.selectedCargoId = null;
+  app.ui.hoverTarget = null;
+  resyncPickToPlan();
+  renderAll();
+}
+
+// 选图后把甲板操作入口对齐到该吊装图：默认吊点取图内第一件静止货物与同格吊具。
+function resyncPickToPlan() {
+  const s = app.s;
+  const line = app.plan.lines.find(l => {
+    const c = s.cargos.find(x => x.id === l.cargoId);
+    return c && c.state === 'resting';
+  });
+  if (line) {
+    app.ui.pick.cargoId = line.cargoId;
+    const c = s.cargos.find(x => x.id === line.cargoId);
+    const rig = s.rigs.find(r => !r.cargoId && r.row === c.pos.row && (c.pos.row === 'deck' ? r.local === c.pos.local : r.col === c.pos.col));
+    if (rig) app.ui.pick.rigId = rig.id;
+    if (line.liftPointId) {
+      const lp = app.plan.liftPoints.find(p => p.id === line.liftPointId);
+      if (lp && lp.station != null) app.ui.pick.station = lp.station;
+    }
+  }
+}
+
 function bindDeck() {
   $$('[data-step]').forEach(el => el.setAttribute('data-step-id', el.dataset.step));
+  $('#plan-picker').addEventListener('change', e => { selectPlan(e.target.value); });
   $('#chooser').addEventListener('change', e => {
     const f = e.target.dataset.field;
     if (f === 'cargo') app.ui.pick.cargoId = e.target.value;
@@ -60,7 +101,7 @@ function bindDeck() {
     if (!b || b.disabled) return;
     doAction(b.dataset.action);
   });
-  document.querySelector('.movecard').addEventListener('click', e => {
+  $$('.movecard').forEach(mc => mc.addEventListener('click', e => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
     const act = b.dataset.act;
@@ -71,7 +112,7 @@ function bindDeck() {
     if (act === 'advance') doAction({ action: 'advance', args: [] });
     if (act === 'seal') { const c = app.ui.cursor; if (!c) return paintOutcome('sealCell', { ok: false, errs: ['先把光标移到一个格子'] }); doAction({ action: 'sealCell', args: [c.row, c.col, '调度封格'] }); }
     if (act === 'unseal') { const c = app.ui.cursor; if (!c) return paintOutcome('unsealCell', { ok: false, errs: ['先把光标移到一个格子'] }); doAction({ action: 'unsealCell', args: [c.row, c.col] }); }
-  });
+  }));
   canvas.addEventListener('click', onCanvasClick);
   canvas.addEventListener('mousemove', onCanvasMove);
   $('#proj-input').addEventListener('click', e => {
@@ -177,11 +218,22 @@ function renderAll() {
   renderPills();
   renderSteps();
   renderLegend();
+  renderPlanPicker();
   renderInlineChart();
   if (app.ui.view === 'chart') renderChartView();
   if (app.ui.view === 'ref') renderRef();
   if (app.ui.view === 'crew') renderCrew();
+  if (app.ui.view === 'rig') renderRig();
 }
+
+function renderPlanPicker() {
+  const sel = $('#plan-picker');
+  if (!sel) return;
+  sel.innerHTML = riggingPlanList.map(p =>
+    `<option value="${p.id}" ${p.id === app.planId ? 'selected' : ''}>${p.name}</option>`).join('');
+  $('#plan-note').innerHTML = app.plan.convention || '';
+}
+
 
 function renderProjectionInput() {
   const box = $('#proj-input');
@@ -350,6 +402,8 @@ function renderRef() {
 
 // —— 船员协作舱 ——
 function bindCrew() {
+  $('#crew-open-deck').addEventListener('click', () => switchView('deck'));
+  $('#crew-open-chart').addEventListener('click', () => switchView('chart'));
   $('#crew-reset').addEventListener('click', () => { app.replay.k = 0; app.replay.steps = app.s.history.slice(); renderCrew(); });
   $('#crew-step').addEventListener('click', () => { if (app.replay.k < app.replay.steps.length) app.replay.k++; renderCrew(); });
   $('#crew-play').addEventListener('click', () => { app.replay.k = app.replay.steps.length; renderCrew(); });
@@ -374,7 +428,42 @@ function renderCrew() {
   const same = diff.rows.every(r => r.same);
   $('#diff-verdict').innerHTML = same ? ' <span style="color:#7fe0b0">逐项一致</span>' : ` <span style="color:#ff9a9a">${diff.rows.filter(r => !r.same).length} 项不一致</span>`;
   $('#diff-body').innerHTML = `<table class="difftable"><thead><tr><th>落货格</th><th>本次</th><th>重做</th><th>一致</th></tr></thead><tbody>${diff.rows.map(r => `<tr><td>${r.key}</td><td>${r.live}</td><td>${r.rep}</td><td class="${r.same ? 'ok' : 'bad'}">${r.same ? '✓' : '✕'}</td></tr>`).join('')}</tbody></table>`;
+  renderDiffTrace(diff, app.s.history);
+  renderCrewRemedy();
+  renderCrewOriginal();
   renderAssertions(liveChart, repChart, rep);
+}
+
+// 从落货区占用图差异回查甲板吊装输入：只列不一致的格。
+function renderDiffTrace(diff, history) {
+  const box = $('#diff-trace');
+  if (!box) return;
+  const bad = diff.rows.filter(r => !r.same);
+  if (!bad.length) { box.innerHTML = '<div class="muted">本次与重做逐格一致，无可回查的差异。</div>'; return; }
+  const traces = traceDiffToInputs(app.s, bad, history);
+  box.innerHTML = traces.map(t => `<div class="assertrow fail"><span class="mark">✕</span><span class="body">${t.key}：本次 ${t.live} / 重做 ${t.rep}
+    <div class="detail">${t.reasons.length ? t.reasons.map(r => r.via + '（' + r.action + '）· ' + r.note).join('；') : '无对应输入记录'}</div></span></div>`).join('');
+}
+
+// 损坏滑移货台甲板的修正结果：用约定检验器给出文件位置与具体修正项。
+function renderCrewRemedy() {
+  const box = $('#crew-remedy');
+  if (!box) return;
+  const report = deckContractReport(defaultScenario, [app.plan]);
+  const rows = report.rows.map(row =>
+    `<div class="assertrow ${row.pass ? 'pass' : 'fail'}"><span class="mark">${row.pass ? '✓' : '✕'}</span><span class="body">${row.title}<div class="detail">${row.pass ? (row.detail || '') : '<b>' + row.file + '</b> — ' + row.fix}</div></span></div>`).join('');
+  box.innerHTML = `<div class="muted" style="margin-bottom:8px">针对有滑移货台的甲板：${report.pass ? '约定全部满足' : report.fixes.length + ' 项待修'}${report.fixes.length ? '（修正项：' + report.fixes.map(f => f.file).join('、') + '）' : ''}</div>` + rows;
+}
+
+// 原始材料：保留未经修改的滑移货台甲板。
+function renderCrewOriginal() {
+  const box = $('#crew-original');
+  if (!box) return;
+  const mat = originalMaterial(defaultScenario);
+  box.innerHTML = `<div class="muted" style="margin-bottom:8px">${mat.note}来源 <b>${mat.source}</b></div>
+    <table class="difftable"><thead><tr><th>货物</th><th>起始位</th><th>货台</th><th>预期落点</th><th>船位</th></tr></thead><tbody>
+    ${mat.spec.cargos.map(c => `<tr><td>${c.label}</td><td>${c.pos.row === 'deck' ? '甲板L' + (c.pos.local + 1) : '码头Q' + c.pos.col}</td><td>Q${mat.spec.platform.index}</td><td>${mat.spec.projection.join(' / ')}</td><td>${mat.spec.ship.offset}</td></tr>`).join('')}
+    </tbody></table>`;
 }
 
 function liveLog() {
@@ -429,5 +518,189 @@ function renderAssertions(liveChart, repChart, rep) {
 }
 
 function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
+
+// —— 吊装图 · 演练校验 ——
+function bindRig() {
+  $('#plan-switch').innerHTML = riggingPlanList.map(p =>
+    `<button data-plan="${p.id}" class="${p.id === app.planId ? 'on' : ''}">${p.name}</button>`).join('');
+  $('#plan-switch').addEventListener('click', e => {
+    const b = e.target.closest('button[data-plan]');
+    if (!b) return;
+    selectPlan(b.dataset.plan);
+  });
+  $('#rig-broken').addEventListener('click', () => {
+    app.planId = 'broken';
+    app.plan = { ...planWithoutLiftPoint(RIGGING_PLANS.independent), id: 'broken', name: '损坏教学图 · 移走 P-D2' };
+    app.s = createState(scenarioForPlan(app.plan));
+    app.initial = snapshot(app.s);
+    app.replay.steps = []; app.replay.k = 0;
+    renderRig();
+  });
+  $('#rig-reload').addEventListener('click', () => renderRig());
+}
+
+function renderRig() {
+  const plan = app.plan;
+  const v = drillValidator(plan);
+  const orch = planOrchestration(plan);
+  const contract = deckContractReport(defaultScenario, [plan]);
+  $('#rig-plan-name').textContent = plan.name;
+
+  $('#plan-switch').innerHTML = riggingPlanList.map(p =>
+    `<button data-plan="${p.id}" class="${p.id === app.planId ? 'on' : ''}">${p.name}</button>`).join('');
+  $('#plan-switch').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.plan === app.planId));
+
+  // 吊装图正文：吊点 → 吊耳/绳 → 目标。
+  $('#rig-plan-body').innerHTML = plan.lines.map(line => {
+    const lp = plan.liftPoints.find(p => p.id === line.liftPointId);
+    const lug = plan.lugs.find(l => l.id === line.lugId);
+    const rope = plan.ropes.find(r => r.id === line.ropeId);
+    const cargo = CARGO_SAMPLES[line.cargoId];
+    const bad = !lp || !lug || lug.occupiedBy || (plan.lines.filter(l => l.lugId === line.lugId).length > lug.capacity);
+    return `<div class="planrow ${bad ? 'bad' : ''}">
+      <span class="prname">${cargo ? cargo.label : line.cargoId}</span>
+      <span class="prflow">${lp ? lp.name : '无吊点'} → ${rope ? rope.name : '无绳'} → ${lug ? lug.name : '无吊耳'}${lug && lug.occupiedBy ? '（' + lug.occupiedBy + '）' : ''} → ${cellText(line.target)}</span>
+      <span class="prstate">${bad ? '失效' : '正常'}</span>
+    </div>`;
+  }).join('') + (plan.teachingBroken ? `<div class="planwarn">教学图已移走吊点 ${plan.teachingBroken}，对应动作将被校验器点出。</div>` : '');
+
+  // 编排器正文。
+  $('#rig-orch-body').innerHTML = (orch.actions.length
+    ? orch.actions.map(a => `<div class="planrow ${a.kind === 'repoint' ? 'bad' : ''}"><span class="prname">${a.cargoId}</span><span class="prflow">${a.detail}</span><span class="prstate">${a.kind === 'rehook' ? '重新挂钩' : '改期'}</span></div>`).join('')
+    : '<div class="muted">两套图均无需重新挂钩：每件货都在独立承重点上。</div>')
+    + `<div class="planwarn ${orch.feasible ? 'ok' : 'bad'}">编排可行：${orch.feasible ? '是' : '否' + (orch.residual.length ? '（' + orch.residual.map(x => x.detail).join('；') + '）' : '')}</div>`;
+
+  // 失效目标区域 + 最短操作。
+  $('#rig-verdict').innerHTML = v.failingTargets.length
+    ? ` <span style="color:#ff9a9a">${v.failingTargets.length} 处失效</span>`
+    : ' <span style="color:#7fe0b0">目标区域全部可落</span>';
+  const targetRows = v.targetAreas.map(a => {
+    const bad = a.verdict !== 'free' && a.verdict !== 'safeReturn';
+    return `<div class="assertrow ${bad ? 'fail' : 'pass'}"><span class="mark">${bad ? '✕' : '✓'}</span>
+      <span class="body">${a.cargoLabel} · 吊点 ${a.liftPoint} → ${a.targetText} · ${verdictText(a.verdict)}
+      <div class="detail">${bad ? (a.blockers.map(b => b.label).join('；') || '不可达') : '可落'}</div></span></div>`;
+  }).join('');
+  const shortLine = v.shortest.ok
+    ? `<div class="assertrow pass"><span class="mark">✓</span><span class="body">完整卸货的最短操作 ${v.shortest.ops.length} 步<div class="detail">全部落货成功</div></span></div>`
+    : v.shortest.failStep === 'settle'
+      ? `<div class="assertrow fail"><span class="mark">✕</span><span class="body">最短操作在第 ${v.shortest.ops.length} 步（${labelOf(v.shortest.failStep)}）停在 ${v.shortest.target ? slotLabel(v.shortest.target.row, v.shortest.target.col) : ''}<div class="detail">吊点 ${v.shortest.liftPoint || '-'} 正常，却无合法落点：${(v.shortest.errs || []).join('；')}</div></span></div>`
+      : `<div class="assertrow fail"><span class="mark">✕</span><span class="body">最短操作在第 ${v.shortest.ops.length} 步（${labelOf(v.shortest.failStep)}）失效<div class="detail">${(v.shortest.errs || []).join('；')}</div></span></div>`;
+  const extraRows = v.failingTargets.filter(a =>
+    a.verdict === 'unreachable' && !v.targetAreas.some(t => t.lineId === a.lineId && t.verdict !== 'free' && t.verdict !== 'safeReturn'));
+  $('#rig-targets').innerHTML = targetRows + shortLine
+    + extraRows.map(a =>
+      `<div class="assertrow fail"><span class="mark">✕</span><span class="body">${a.cargoLabel} · ${a.targetText} · 图面失效
+      <div class="detail">${a.reason}</div></span></div>`).join('');
+
+  // 解一项占用 → 重演完整卸货。
+  $('#rig-releases').innerHTML = v.releases.map(r => {
+    const ok = r.result.ok && r.result.complete;
+    return `<div class="assertrow ${ok ? 'pass' : 'fail'}"><span class="mark">${ok ? '✓' : '✕'}</span>
+      <span class="body">${r.label}
+      <div class="detail">${ok ? '解开这一项即完整重演卸货（' + r.result.executed + ' 步落货）' : '仅解开此项仍不能完整卸货' + (r.result.failure ? '：' + (r.result.failure.failStep || '') : '')}</div></span></div>`;
+  }).join('') + (v.unlock
+    ? `<div class="planwarn ok">最小修复：${v.unlock.label} —— 解开这一项占用就能重演完整卸货。</div>`
+    : '<div class="planwarn bad">当前候选修复都不足以完成卸货。</div>');
+
+  // 约定检验器：文件位置 + 修正项。
+  $('#rig-contract-verdict').innerHTML = contract.pass
+    ? ' <span style="color:#7fe0b0">约定全部满足</span>'
+    : ` <span style="color:#ff9a9a">${contract.fixes.length} 项待修</span>`;
+  $('#rig-contract').innerHTML = contract.rows.map(row =>
+    `<div class="assertrow ${row.pass ? 'pass' : 'fail'}"><span class="mark">${row.pass ? '✓' : '✕'}</span>
+      <span class="body">${row.title}<div class="detail">${row.pass ? (row.detail || '') : '<b>' + row.file + '</b> — ' + row.fix}</div></span></div>`
+  ).join('');
+
+  // 中途交接：卸货后落点与留绳清单。
+  const hand = handoverPrep(plan);
+  $('#rig-handover').innerHTML = hand ? renderHandover(hand) : '<div class="muted">卸货演练未完成，暂无交接单。</div>';
+
+  renderHalfAir(plan);
+  renderUsage(plan);
+}
+
+// 载荷半空时目标位被占：用落货区占用图复核「悬挂物只属一套吊具」。
+function renderHalfAir(plan) {
+  const s = createState(scenarioForPlan(plan));
+  // 起吊第一件货，再去悬停到已被占用的目标区。
+  const line = plan.lines.find(l => {
+    const c = s.cargos.find(x => x.id === l.cargoId);
+    return c && c.state === 'resting';
+  });
+  if (!line) { $('#rig-halfair').innerHTML = '<div class="muted">无可起吊载荷。</div>'; return; }
+  const c = s.cargos.find(x => x.id === line.cargoId);
+  const rig = s.rigs.find(r => !r.cargoId && r.row === c.pos.row && (c.pos.row === 'deck' ? r.local === c.pos.local : r.col === c.pos.col));
+  if (!rig || !E.choosePoint(s, line.cargoId, rig.id, 2).ok || !E.hook(s, line.cargoId).ok || !E.lift(s).ok) {
+    $('#rig-halfair').innerHTML = '<div class="muted">该图当前无法起吊（吊耳/索具不满足），复核跳过。</div>'; return;
+  }
+  const occ = plan.lines.find(l => l.cargoId !== line.cargoId);
+  const target = occ ? occ.target : s.cargos.find(x => x.id !== line.cargoId).pos;
+  const r = E.hover(s, target);
+  const inv = invariants(s);
+  const rigOwners = s.rigs.filter(x => x.cargoId);
+  const oneRig = rigOwners.length === 1 && rigOwners[0].cargoId === c.id;
+  $('#rig-halfair-verdict').innerHTML = (r.conflict && oneRig)
+    ? ' <span style="color:#7fe0b0">满足：悬空不落件，仅一套吊具</span>'
+    : ' <span style="color:#ff9a9a">不满足</span>';
+  $('#rig-halfair').innerHTML = `
+    <div class="assertrow ${r.conflict ? 'pass' : 'fail'}"><span class="mark">${r.conflict ? '✓' : '✕'}</span><span class="body">
+    ${c.label} 半空，悬停目标 ${slotLabel(target.row, target.col)} · ${r.conflict ? '被占' : '未被占'}
+    <div class="detail">${r.conflict ? '目标被 ' + (r.blockers || []).map(x => x.label).join('；') + ' 占用；载荷仍悬空，预约保留，不落件' : '目标为空，无冲突可复核'}</div></span></div>
+    <div class="assertrow ${oneRig ? 'pass' : 'fail'}"><span class="mark">${oneRig ? '✓' : '✕'}</span><span class="body">悬挂物只属一套吊具
+    <div class="detail">占用吊具 ${rigOwners.map(x => x.id + '→' + x.cargoId).join('、') || '无'}；索具组 ${s.rigSets.filter(x => x.crewCargoId).map(x => x.id + '→' + x.crewCargoId).join('、') || '无'}；不变量 ${inv.length ? inv.length + ' 项异常' : '全部成立'}</div></span></div>`;
+}
+
+// 使用示例：从校验结论到甲板操作的固定演示路径。
+function renderUsage(plan) {
+  const v = drillValidator(plan);
+  const steps = [
+    '在「吊装图 · 演练校验」选图，读失效目标区域：' + (v.failingTargets.length ? v.failingTargets.map(a => a.cargoLabel + '→' + a.targetText).join('；') : '无'),
+    '看最短操作：' + (v.shortest.ok ? v.shortest.ops.length + ' 步完整卸货' : '停在 ' + labelOf(v.shortest.failStep) + '（吊点正常但无合法落点）'),
+    '读「解一项占用」：' + (v.unlock ? v.unlock.label + ' → 重演完整卸货' : '无最小修复'),
+    '到「甲板吊装」用当前吊装图操作；选点受图约束拦截，落点受占用图判定',
+    '在「船员协作舱」逐项比对占用图，并从差异回查输入',
+  ];
+  $('#rig-usage').innerHTML = steps.map((t, i) => `<div class="assertrow pass"><span class="mark">${i + 1}</span><span class="body">${t}</span></div>`).join('');
+}
+
+// 交接演练：在原始甲板上按计划的最短操作跑完卸货（必要时先解开一项占用）。
+function handoverPrep(plan) {
+  const v = drillValidator(plan);
+  if (!v.shortest.ok) {
+    const unlock = v.releases.find(r => r.result.ok && r.result.complete);
+    if (!unlock) return null;
+    const finalS = createState(defaultScenario);
+    for (const o of (unlock.result.prefix || [])) E.dispatch(finalS, o.action, o.args);
+    runSequence(finalS, plan);
+    return handoverReport(plan, finalS);
+  }
+  const s = createState(defaultScenario);
+  runSequence(s, plan);
+  return handoverReport(plan, s);
+}
+
+function runSequence(s, plan) {
+  for (const line of plan.lines) {
+    const c = s.cargos.find(x => x.id === line.cargoId);
+    if (!c || c.state !== 'resting') continue;
+    const rig = s.rigs.find(r => !r.cargoId && r.row === c.pos.row && (c.pos.row === 'deck' ? r.local === c.pos.local : r.col === c.pos.col));
+    if (!rig) continue;
+    if (!E.choosePoint(s, line.cargoId, rig.id, 2).ok) continue;
+    if (!E.hook(s, line.cargoId).ok) continue;
+    if (!E.lift(s).ok) continue;
+    E.settle(s, line.target);
+  }
+}
+
+function renderHandover(h) {
+  const landings = h.landings.map(l =>
+    `<tr><td>${l.cargoLabel}</td><td>${l.state}</td><td>${l.at ? slotLabel(l.at.row, l.at.col) : '-'}</td><td>${slotLabel(l.target.row, l.target.col)}</td><td class="${l.landed && l.onTarget ? 'ok' : 'bad'}">${l.landed && l.onTarget ? '✓' : '✕'}</td></tr>`).join('');
+  const ropes = h.ropes.rows.map(r =>
+    `<tr><td>${r.ropeName}</td><td>${r.cargoLabel}</td><td>${r.lugName}${r.lugOccupiedBy ? '（' + r.lugOccupiedBy + '）' : ''}</td><td class="${r.hungOnRig ? 'bad' : 'ok'}">${r.status}</td></tr>`).join('');
+  return `<div class="muted" style="margin-bottom:8px">交货 ${h.delivered} / 上船 ${h.loaded} · 船位 ${h.shipOffset}${h.shipSettled ? ' 已停稳' : ' 漂移中'} · 落点全对：${h.onTargetAll ? '是' : '否'}</div>
+    <table class="difftable"><thead><tr><th>货物</th><th>状态</th><th>落点</th><th>目标</th><th>一致</th></tr></thead><tbody>${landings}</tbody></table>
+    <table class="difftable" style="margin-top:10px"><thead><tr><th>留绳</th><th>货物</th><th>吊耳</th><th>状态</th></tr></thead><tbody>${ropes}</tbody></table>
+    <div class="planwarn ${h.outstanding.length ? 'bad' : 'ok'}">留绳清单：${h.outstanding.length ? h.outstanding.length + ' 条仍挂' : '全部已松（无悬挂绳）'}</div>`;
+}
 
 boot();

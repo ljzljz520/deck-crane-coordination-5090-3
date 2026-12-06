@@ -19,6 +19,7 @@
       <nav class="tabs" aria-label="界面切换">
         <button class="tab active" data-view="deck">甲板吊装</button>
         <button class="tab" data-view="chart">落货区占用图</button>
+        <button class="tab" data-view="rig">吊装图 · 演练校验</button>
         <button class="tab" data-view="ref">独立参照</button>
         <button class="tab" data-view="crew">船员协作舱</button>
       </nav>
@@ -41,6 +42,13 @@
               <li class="step" data-step="place"><span class="step-n">4</span><div><b>悬停 / 落货 / 退回</b><small>半空时目标被占 → 冲突，不落件</small></div></li>
             </ol>
             <div class="goalcard" id="goal-card"></div>
+            <div class="movecard">
+              <h3>当前吊装图</h3>
+              <div class="row gap">
+                <select id="plan-picker" class="fieldsel"></select>
+              </div>
+              <div class="cursorline" id="plan-note">每件货须在起升前静止</div>
+            </div>
             <div class="movecard">
               <h3>船体与货台</h3>
               <div class="row gap">
@@ -101,6 +109,54 @@
         <div class="chartlegend" id="chart-legend"></div>
       </section>
 
+      <section class="view view-rig" data-panel="rig">
+        <div class="charthead">
+          <div>
+            <h2>吊装图 · 演练校验</h2>
+            <p class="muted">两套吊装图共用同一张有滑移货台的甲板：第一套独立承重点，第二套两条绳暗中共用一个已占用的吊耳。校验器指出失效的目标区域与最短操作。</p>
+          </div>
+          <div class="chartctl">
+            <div class="seg" id="plan-switch" role="group"></div>
+            <button class="btn ghost" id="rig-broken">载入损坏教学图（移走 P-D2）</button>
+            <button class="btn ghost" id="rig-reload">重算</button>
+          </div>
+        </div>
+        <div class="rigbays">
+          <div class="bay bay-a">
+            <h3>吊装图 <span id="rig-plan-name" class="muted"></span></h3>
+            <div id="rig-plan-body" class="planframe"></div>
+          </div>
+          <div class="bay bay-b">
+            <h3>编排器 <span class="muted">按实际约束分摊 / 重新挂钩</span></h3>
+            <div id="rig-orch-body" class="planframe"></div>
+          </div>
+        </div>
+        <div class="assertpanel">
+          <h3>失效目标区域与最短操作 <span id="rig-verdict" class="muted"></span></h3>
+          <div id="rig-targets" class="assertframe"></div>
+        </div>
+        <div class="assertpanel">
+          <h3>解开一项占用 → 重演完整卸货</h3>
+          <div id="rig-releases" class="assertframe"></div>
+        </div>
+        <div class="assertpanel">
+          <h3>甲板吊装约定检验器 <span id="rig-contract-verdict" class="muted"></span></h3>
+          <div id="rig-contract" class="assertframe"></div>
+        </div>
+        <div class="assertpanel">
+          <h3>载荷半空 · 目标位被占复核 <span id="rig-halfair-verdict" class="muted"></span></h3>
+          <div id="rig-halfair" class="assertframe"></div>
+        </div>
+        <div class="assertpanel">
+          <h3>使用示例 <span class="muted">从校验到甲板操作</span></h3>
+          <div id="rig-usage" class="assertframe"></div>
+        </div>
+        <div class="diffpanel">
+          <h3>中途交接 · 卸货后落点与留绳清单</h3>
+          <div id="rig-handover" class="diffframe"></div>
+        </div>
+      </section>
+
       <section class="view view-ref" data-panel="ref">
         <div class="charthead">
           <div>
@@ -127,7 +183,9 @@
             <p class="muted">切回该局面的原始状态后，逐步重做甲板吊装，并逐项比对两次的落货区占用图。</p>
           </div>
           <div class="crewctl">
-            <button class="btn primary" id="crew-reset">切回原始状态</button>
+            <button class="btn primary" id="crew-open-deck">打开滑移货台甲板</button>
+            <button class="btn ghost" id="crew-open-chart">查看落货区占用图</button>
+            <button class="btn ghost" id="crew-reset">切回原始状态</button>
             <button class="btn ghost" id="crew-step">重做一步</button>
             <button class="btn ghost" id="crew-play">逐步重做到尾</button>
             <button class="btn ghost" id="crew-play-orig">重做原操作序列</button>
@@ -148,6 +206,16 @@
         <div class="diffpanel">
           <h3>逐项比对 <span id="diff-verdict"></span></h3>
           <div id="diff-body" class="diffframe"></div>
+          <div class="tracehead">从占用图差异回查甲板吊装输入</div>
+          <div id="diff-trace" class="assertframe"></div>
+        </div>
+        <div class="diffpanel">
+          <h3>甲板吊装输入回查 · 损坏滑移货台甲板的修正结果</h3>
+          <div id="crew-remedy" class="assertframe"></div>
+        </div>
+        <div class="diffpanel">
+          <h3>原始材料（有滑移货台的甲板）</h3>
+          <div id="crew-original" class="diffframe"></div>
         </div>
         <div class="assertpanel">
           <h3>独立断言</h3>

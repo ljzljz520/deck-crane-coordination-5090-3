@@ -58,6 +58,16 @@ export function assessChoice(s, cargoId, rigId) {
     if (set.crewCargoId && set.crewCargoId !== cargoId) errs.push('索具组 ' + set.id + ' 已与 ' + set.crewCargoId + ' 一致预约');
   }
   for (const t of s.toDo) if (t.rigSetId === (set && set.id) && t.cargoId !== cargoId) errs.push('索具组 ' + set.id + ' 已预约 ' + t.cargoId);
+  // 吊装图约束：目标吊耳被占用或与其它载荷共用 → 不能选点起吊（须重新挂钩）。
+  const lc = s.lugConstraints && s.lugConstraints[cargoId];
+  if (lc) {
+    if (lc.occupiedBy) errs.push('吊耳 ' + lc.lugId + ' 已被' + lc.occupiedBy + '占用，无法起吊');
+    const busy = (lc.sharedWith || []).filter(cid => {
+      const o = s.cargos.find(x => x.id === cid);
+      return o && (o.state === 'held' || o.state === 'hovering' || o.rigSetId);
+    });
+    if (busy.length) errs.push('吊耳 ' + lc.lugId + ' 与 ' + busy.join('/') + ' 共用，须重新挂钩');
+  }
   return { ok: errs.length === 0, errs, rig, set };
 }
 
@@ -150,6 +160,7 @@ export function targetBlockers(s, t, cargoId) {
   const out = [];
   const occ = stockOccupant(s, t.row, t.col, cargoId);
   if (occ) out.push(occ);
+  if (t.row === 'quay' && s.platform.index === t.col) out.push({ type: 'platform', id: 'platform', label: '滑移货台' });
   const resv = s.reservations.find(r => r.cargoId !== cargoId && (r.row === t.row) &&
     (t.row === 'deck' ? r.local === (cellLocal(s, t.col)) : r.col === t.col));
   if (resv) out.push({ type: 'reservation', id: resv.id, label: '已预约' });
@@ -187,6 +198,7 @@ export function settle(s, target) {
   if (!c) return { ok: false, errs: ['没有半空载荷'] };
   const t = target || c.target;
   if (!t) return { ok: false, errs: ['没有落点'] };
+  if (t.row === 'quay' && s.platform.index === t.col) return { ok: false, errs: ['落点 Q' + t.col + ' 停着滑移货台'] };
   const occ = stockOccupant(s, t.row, t.col, c.id);
   if (occ && occ.type === 'box') {
     const safeCol = firstFreeQuayCol(s, t.col);

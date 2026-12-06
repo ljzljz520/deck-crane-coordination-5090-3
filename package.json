@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node test/engine.test.mjs",
+    "test": "node test/engine.test.mjs && node test/drill.test.mjs",
     "serve": "http-server public -p 4173 -c-1",
     "e2e": "node test/run-e2e.mjs",
     "flow": "node test/run-flow.mjs"
