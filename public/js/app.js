@@ -5,6 +5,9 @@ import * as E from './core/engine.js';
 import { occupancyChart, chartEntries, invariants, verdictText, slotLabel, evaluateLanding } from './core/occlusion.js';
 import { renderStage, cellAt } from './ui/stage.js';
 import { renderChart, miniChartHtml, chartLegendHtml, consequenceLine } from './ui/chart.js';
+import { holdSampleById } from './core/hold.js';
+import * as D from './core/drill.js';
+import { checkDeckConventions } from './core/checker.js';
 
 const $ = q => document.querySelector(q);
 const $$ = q => [...document.querySelectorAll(q)];
@@ -13,10 +16,12 @@ const canvas = $('#stage');
 const app = {
   s: createState(defaultScenario),
   initial: null,
+  sampleId: 'slippage',
   projection: [...defaultScenario.projection],
   ui: { view: 'deck', selectedCargoId: null, pick: { cargoId: 'c3', rigId: 'r3', station: 2 }, hoverTarget: null },
   replay: { k: 0, steps: [] },
   lastDiff: null,
+  drillHighlight: [],
 };
 
 window.__deckLift = app; // 测试探针
@@ -30,6 +35,23 @@ function boot() {
   bindChart();
   bindRef();
   bindCrew();
+  bindDrill();
+  bindCrewOpen();
+  renderAll();
+}
+
+// 从船员协作舱打开一份甲板样例（原始材料 / 损坏件）。
+function loadScenario(sampleId) {
+  const sample = holdSampleById(sampleId);
+  if (!sample) return;
+  app.sampleId = sampleId;
+  app.s = createState(sample.spec);
+  app.initial = snapshot(app.s);
+  app.projection = [...sample.spec.projection];
+  app.replay = { k: 0, steps: [] };
+  app.ui.pick = { cargoId: 'c3', rigId: 'r3', station: 2 };
+  app.ui.hoverTarget = null;
+  app.drillHighlight = [];
   renderAll();
 }
 
@@ -190,9 +212,47 @@ function renderProjectionInput() {
 
 function renderInlineChart() {
   const chart = occupancyChart(app.s, app.projection);
-  renderChart($('#inline-chart'), chart, {});
+  renderChart($('#inline-chart'), chart, { highlight: app.drillHighlight });
   $('#inline-counts').textContent = `预期落点 ${app.projection.join(' / ')} · ${consequenceLine(chart.counts)}`;
   renderProjectionInput();
+}
+
+// —— 演练校验器面板（接回甲板吊装操作入口）——
+function bindDrill() {
+  $('#drill-validate').addEventListener('click', () => {
+    const steps = app.s.history.map(h => ({ action: h.action, args: h.args }));
+    const r = D.validateDrill(app.s.spec, steps, app.projection);
+    app.drillHighlight = r.failedTargets.map(t => ({ row: 'quay', col: t.col }));
+    const rows = r.steps.map(st => `<div>· 第${st.seq}步 ${labelOf(st.action)} ${st.ok ? '✓' : '✗ ' + st.errs.join('；')}</div>`).join('');
+    const targets = r.failedTargets.length
+      ? `<div class="warnline">失效的目标区域：${r.failedTargets.map(t => `Q${t.col}（${t.verdictText}${t.reasons.length ? ' · ' + t.reasons.join('；') : ''}）`).join('、')}</div>`
+      : '<div class="okline">预期落点均可落</div>';
+    $('#drill-result').innerHTML = `<b>校验当前演练</b>${rows || '<div>· 尚无操作</div>'}${targets}
+      <div class="muted">合法落点：${r.legalLandings.length ? r.legalLandings.map(c => 'Q' + c).join('、') : '无'}</div>`;
+    renderInlineChart();
+  });
+  $('#drill-shortest').addEventListener('click', () => {
+    const r = D.findShortestNoLanding(app.s.spec, app.projection);
+    if (!r.found) { $('#drill-result').innerHTML = '<b>最短无落点操作</b><div>深度上限内未找到。</div>'; return; }
+    app.drillHighlight = r.failedTargets.map(t => ({ row: 'quay', col: t.col }));
+    const rel = D.findReleaseForFullUnload(app.s.spec, r.steps, app.projection);
+    const stepTxt = r.steps.map((st, i) => `第${i + 1}步 ${labelOf(st.action)} ${st.args.slice(0, 2).join(',')}`).join(' → ');
+    const relTxt = rel.anyRelease.slice(0, 3).map(x => `<div>· 解开「${x.release}」→ 完整卸货可重演（${x.deliveries.map(d => `${d.cargoId}→Q${d.col}`).join('，')}）</div>`).join('');
+    $('#drill-result').innerHTML = `<b>最短无落点操作（吊点正常）</b><div>${stepTxt}</div>
+      <div class="warnline">失效的目标区域：${r.failedTargets.map(t => `Q${t.col}（${verdictText(t.verdict)}）`).join('、')}</div>
+      <div class="okline">解开一项占用即可重演完整卸货：</div>${relTxt}`;
+    renderInlineChart();
+  });
+  $('#drill-handover').addEventListener('click', () => {
+    const h = D.handover(app.s);
+    const landings = h.deliveredLandings.map(d => `<div>· ${d.label} → ${d.cell}</div>`).join('') || '<div>· 尚无交付</div>';
+    const ropes = h.remainingRopes.map(r => `<div>· ${r.rigId}（${r.point}）${r.status}</div>`).join('');
+    $('#drill-result').innerHTML = `<b>中途交接核对</b>
+      <div class="okline">卸货后货物落点：</div>${landings}
+      <div class="okline">留绳清单：</div>${ropes}
+      <div class="muted">${h.held ? `半空载荷 ${h.held.cargoId}（吊具 ${h.held.rigId}）` : '无半空载荷'} · 待办 ${h.pendingCargos.map(c => c.cargoId).join('、') || '无'}</div>`;
+  });
+  $('#drill-goto-chart').addEventListener('click', () => switchView('chart'));
 }
 
 function renderPills() {
@@ -355,6 +415,26 @@ function bindCrew() {
   $('#crew-play').addEventListener('click', () => { app.replay.k = app.replay.steps.length; renderCrew(); });
   $('#crew-play-orig').addEventListener('click', () => { app.replay.steps = app.s.history.slice(); app.replay.k = app.replay.steps.length; renderCrew(); });
 }
+
+// 从协作舱打开有滑移货台的甲板（原始材料 / 损坏件）。
+function bindCrewOpen() {
+  $('#open-orig').addEventListener('click', () => loadScenario('slippage'));
+  $('#open-damaged').addEventListener('click', () => loadScenario('slippage-damaged'));
+}
+
+// 损坏件：读取检验器修正结果（文件位置 + 具体修正项）。
+function renderCrewFixes() {
+  const sample = holdSampleById(app.sampleId);
+  $('#crew-scenario').textContent = sample ? `当前：${sample.title}` : '';
+  const panel = $('#crew-fixes');
+  if (!sample || sample.origin !== 'damaged') { panel.hidden = true; return; }
+  const report = checkDeckConventions(sample.spec, { file: sample.file });
+  panel.hidden = false;
+  $('#crew-fixes-body').innerHTML = report.findings.map(f => f.ok
+    ? `<div class="assertrow pass"><span class="mark">✓</span><span class="body">${f.id}<div class="detail">${f.detail}</div></span></div>`
+    : `<div class="assertrow fail"><span class="mark">✕</span><span class="body">${f.id} — ${f.detail}<div class="detail">文件位置 ${f.file} · ${f.where}<br>修正项：${f.fix}</div></span></div>`).join('') +
+    `<div class="muted" style="margin-top:6px">${report.pass} 项通过 / ${report.fail} 项待修正 · 修复对照：${sample.repairRef}（原始材料保留于 ${holdSampleById(sample.repairRef).file}）</div>`;
+}
 function replayState() {
   const steps = app.replay.steps || [];
   return E.replayFrom(defaultScenario, app.initial, steps, app.replay.k);
@@ -372,9 +452,17 @@ function renderCrew() {
   $('#chart-replay').innerHTML = miniChartHtml(repChart) + `<div class="muted" style="font-size:11px;margin-top:6px">冲突 ${repChart.counts.conflicts} · 封格 ${repChart.counts.blocked}</div>`;
   const diff = compareCharts(liveChart, repChart);
   const same = diff.rows.every(r => r.same);
+  // 差异回查：把占用图标记的差异回查到产生影响的输入步骤
+  const traces = D.traceDiffToInputs(liveChart, repChart, steps);
+  const traceOf = key => traces.find(t => t.key === key);
   $('#diff-verdict').innerHTML = same ? ' <span style="color:#7fe0b0">逐项一致</span>' : ` <span style="color:#ff9a9a">${diff.rows.filter(r => !r.same).length} 项不一致</span>`;
-  $('#diff-body').innerHTML = `<table class="difftable"><thead><tr><th>落货格</th><th>本次</th><th>重做</th><th>一致</th></tr></thead><tbody>${diff.rows.map(r => `<tr><td>${r.key}</td><td>${r.live}</td><td>${r.rep}</td><td class="${r.same ? 'ok' : 'bad'}">${r.same ? '✓' : '✕'}</td></tr>`).join('')}</tbody></table>`;
+  $('#diff-body').innerHTML = `<table class="difftable"><thead><tr><th>落货格</th><th>本次</th><th>重做</th><th>一致</th><th>回查输入</th></tr></thead><tbody>${diff.rows.map(r => {
+    const tr = r.same ? null : traceOf(r.key);
+    const src = tr && tr.sources.length ? tr.sources.map(x => `第${x.seq}步 ${labelOf(x.action)}（${x.why}）`).join('；') : (r.same ? '' : '—');
+    return `<tr><td>${r.key}</td><td>${r.live}</td><td>${r.rep}</td><td class="${r.same ? 'ok' : 'bad'}">${r.same ? '✓' : '✕'}</td><td class="src">${src}</td></tr>`;
+  }).join('')}</tbody></table>`;
   renderAssertions(liveChart, repChart, rep);
+  renderCrewFixes();
 }
 
 function liveLog() {

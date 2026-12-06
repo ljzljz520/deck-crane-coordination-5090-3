@@ -85,6 +85,18 @@
             <div class="chooser" id="chooser"></div>
             <div class="actions" id="actions"></div>
             <div class="outcome" id="outcome" aria-live="polite"></div>
+            <div class="drillcard">
+              <h3>演练校验器</h3>
+              <div class="row gap">
+                <button class="btn ghost" id="drill-validate">校验当前演练</button>
+                <button class="btn ghost" id="drill-shortest">寻最短无落点操作</button>
+              </div>
+              <div class="row gap">
+                <button class="btn ghost" id="drill-handover">中途交接核对</button>
+                <button class="btn ghost" id="drill-goto-chart">查看落货区占用图</button>
+              </div>
+              <div class="drillresult" id="drill-result">校验结果会指出失效的目标区域。</div>
+            </div>
           </div>
         </div>
       </section>
@@ -132,6 +144,16 @@
             <button class="btn ghost" id="crew-play">逐步重做到尾</button>
             <button class="btn ghost" id="crew-play-orig">重做原操作序列</button>
           </div>
+        </div>
+        <div class="crewopen">
+          <span class="muted">打开甲板：</span>
+          <button class="btn ghost" id="open-orig">滑移货台 · 原始材料</button>
+          <button class="btn ghost" id="open-damaged">滑移货台 · 损坏件</button>
+          <span class="muted" id="crew-scenario"></span>
+        </div>
+        <div class="fixpanel" id="crew-fixes" hidden>
+          <h3>检验器修正结果（损坏件）</h3>
+          <div id="crew-fixes-body"></div>
         </div>
         <div class="crewbays">
           <div class="bay bay-a">

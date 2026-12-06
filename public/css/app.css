@@ -210,6 +210,22 @@ button { font-family: inherit; }
 
 .difftable tbody tr:nth-child(odd) td { background: #0d1622; }
 .difftable tbody tr:hover td { background: #14223a; }
+.difftable td.src { color: #9fb6cc; font-size: 11px; }
+
+.drillcard { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; display: grid; gap: 8px; }
+.drillcard h3 { font-size: 13px; margin: 0; color: #c3d2e8; }
+.drillcard .row { gap: 8px; }
+.drillcard .btn { flex: 1; font-size: 12px; padding: 7px 9px; }
+.drillresult { background: #101a27; border: 1px solid #223146; border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.7; color: #bfd0e8; }
+.drillresult .warnline { color: var(--gold); margin-top: 4px; }
+.drillresult .okline { color: #7fe0b0; margin-top: 4px; }
+.drillresult .muted { font-size: 11px; }
+
+.crewopen { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.crewopen .btn { font-size: 12px; padding: 7px 11px; }
+.fixpanel { margin-bottom: 16px; background: linear-gradient(180deg, var(--panel), #172030); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.fixpanel h3 { font-size: 13.5px; margin: 0 0 10px; }
+.fixpanel #crew-fixes-body { display: grid; gap: 6px; }
 .bay h3 .muted { font-weight: 400; }
 
 .inputbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 2px 10px; }
